@@ -61,6 +61,12 @@ _GIT_CONFIG = (
     "submodule.recurse=false",
     "-c",
     "advice.detachedHead=false",
+    "-c",
+    "core.abbrev=40",
+    "-c",
+    "diff.srcPrefix=a/",
+    "-c",
+    "diff.dstPrefix=b/",
 )
 _DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--no-color")
 # These choose which repository Git reads. The caller passes the work tree
@@ -82,7 +88,9 @@ class RepoError(Exception):
 
 
 def _decode(data: bytes | None) -> str:
-    return (data or b"").decode("utf-8", errors="backslashreplace")
+    # surrogateescape keeps a raw filename byte distinct from the ASCII
+    # spelling of that byte. backslashreplace made both citation keys "\xe9".
+    return (data or b"").decode("utf-8", errors="surrogateescape")
 
 
 def _append_config(
@@ -146,6 +154,12 @@ def _git(
     # Skip optional index refresh so a read does not rewrite `.git/index`.
     env[b"GIT_OPTIONAL_LOCKS"] = b"0"
     env.pop(b"GIT_EXTERNAL_DIFF", None)
+    # git config obeys GIT_CONFIG, but git diff does not. GIT_CONFIG_PARAMETERS
+    # is applied after GIT_CONFIG_COUNT, so it can turn a filter back on.
+    env.pop(b"GIT_CONFIG", None)
+    env.pop(b"GIT_CONFIG_PARAMETERS", None)
+    # A replace ref must not hide the committed blob the worktree differs from.
+    env[b"GIT_NO_REPLACE_OBJECTS"] = b"1"
     for name in _REPO_LOCATING_ENV:
         env.pop(name.encode("ascii"), None)
     _append_config(env, config)

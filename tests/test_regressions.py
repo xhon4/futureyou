@@ -381,7 +381,13 @@ def test_git_commands_pin_safe_config(tmp_path, monkeypatch):
         assert "diff.noprefix=false" in cmd
         assert "core.fsmonitor=false" in cmd
         assert "core.hooksPath=/dev/null" in cmd
+        assert "core.abbrev=40" in cmd
+        assert "diff.srcPrefix=a/" in cmd
+        assert "diff.dstPrefix=b/" in cmd
         assert env.get(b"GIT_OPTIONAL_LOCKS") == b"0"
+        assert env.get(b"GIT_NO_REPLACE_OBJECTS") == b"1"
+        assert b"GIT_CONFIG" not in env
+        assert b"GIT_CONFIG_PARAMETERS" not in env
 
 
 def test_git_subprocess_times_out_after_60_seconds(tmp_path, monkeypatch):

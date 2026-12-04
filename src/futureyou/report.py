@@ -77,7 +77,7 @@ def _unquote_git(token: str) -> str:
     while index < len(body):
         char = body[index]
         if char != "\\":
-            raw.extend(char.encode("utf-8"))
+            raw.extend(char.encode("utf-8", errors="surrogateescape"))
             index += 1
             continue
         index += 1
@@ -94,7 +94,7 @@ def _unquote_git(token: str) -> str:
             raw.append(int(body[index:end], 8))
             index = end
         else:
-            raw.extend(escaped.encode("utf-8"))
+            raw.extend(escaped.encode("utf-8", errors="surrogateescape"))
             index += 1
     return raw.decode("utf-8", errors="surrogateescape")
 
@@ -181,9 +181,14 @@ def _split_git_paths(rest: str) -> tuple[str, str] | None:
 
 
 def _header_endpoints(rest: str) -> tuple[str | None, str | None]:
+    probe = rest[:-1] if rest.endswith("\r") else rest
     parsed = _split_git_paths(rest)
     if not parsed:
         return None, None
+    # A quoted token is already unquoted. A tab or CR in it belongs to the
+    # path; the timestamp tab lives in the raw header, before unquoting.
+    if probe.startswith('"'):
+        return _strip_prefix(parsed[0]), _strip_prefix(parsed[1])
     return _path_body(parsed[0]), _path_body(parsed[1])
 
 
@@ -237,6 +242,7 @@ def diff_ranges(diff: str) -> dict[str, list[tuple[int, int]]]:
     new_line = 0
     new_file_mode = False
     empty_blob = False
+    saw_binary = False
 
     def use(candidate: str | None) -> None:
         nonlocal path
@@ -248,7 +254,16 @@ def diff_ranges(diff: str) -> dict[str, list[tuple[int, int]]]:
         lines.setdefault(path, set())
 
     def close() -> None:
-        if path and new_file_mode and empty_blob and not lines.get(path):
+        # A binary section has no lines to cite. A short abbreviation of some
+        # other blob can share the empty blob's prefix, so that notice must
+        # not become a synthetic line 1.
+        if (
+            path
+            and new_file_mode
+            and empty_blob
+            and not saw_binary
+            and not lines.get(path)
+        ):
             lines[path].add(1)
 
     for raw in _diff_lines(diff):
@@ -260,6 +275,7 @@ def diff_ranges(diff: str) -> dict[str, list[tuple[int, int]]]:
             deleted = new_raw == "/dev/null"
             new_file_mode = False
             empty_blob = False
+            saw_binary = False
             old_path = None if old_raw in (None, "/dev/null") else old_raw
             path = None
             use(old_path if deleted else new_raw)
@@ -291,11 +307,14 @@ def diff_ranges(diff: str) -> dict[str, list[tuple[int, int]]]:
         if not in_hunk and raw.startswith("new file mode "):
             new_file_mode = True
             continue
+        if not in_hunk and raw.startswith("Binary files ") and raw.endswith(" differ"):
+            saw_binary = True
+            continue
         if not in_hunk and raw.startswith("index "):
             parts = raw.split()
             if len(parts) >= 2 and ".." in parts[1]:
                 abbrev = parts[1].split("..", 1)[1]
-                empty_blob = len(abbrev) >= 4 and _EMPTY_BLOB.startswith(abbrev)
+                empty_blob = abbrev == _EMPTY_BLOB
             continue
         match = _HUNK.match(raw)
         if match and path is not None:
