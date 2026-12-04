@@ -19,6 +19,31 @@ from futureyou import agent, report, tools  # noqa: E402
 REVIEW_REQUEST = "Review the local changes of this repository."
 
 
+def _visible(text: str) -> str:
+    """Return text that a UTF-8 terminal can write.
+
+    A non-UTF-8 filename stays a lone surrogate inside the review, so two
+    different paths cannot share a citation key. Display text uses
+    backslashreplace, which spells U+DCE9 as ``\\udce9`` rather than ``\\xe9``.
+    """
+    return text.encode("utf-8", errors="backslashreplace").decode("utf-8")
+
+
+def _emit(text: str, stream=None) -> None:
+    print(_visible(text), file=stream)
+
+
+def _streams_can_show_surrogates() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="backslashreplace")
+        except (OSError, ValueError):
+            continue
+
+
 class ThreadError(Exception):
     """The requested thread cannot be used for this command."""
 
@@ -140,14 +165,14 @@ def review(path: Path, thread: str | None) -> int:
     diff = report.tool_results(state["messages"], "get_git_diff")[0]
     if diff["status"] == "error":
         raise tools.RepoError(f"could not read the Git diff: {diff['message']}")
-    print("FutureYou Report\n")
-    print(
+    _emit("FutureYou Report\n")
+    _emit(
         "No concerns"
         if diff["status"] == "no_changes"
         else state["messages"][-1].text.strip()
     )
-    print(f"\n{review_scope(state['messages'], state.get('invalid_evidence', 0))}")
-    print(f"Thread: {thread}")
+    _emit(f"\n{review_scope(state['messages'], state.get('invalid_evidence', 0))}")
+    _emit(f"Thread: {thread}")
     return 0
 
 
@@ -164,7 +189,7 @@ def ask(thread: str, question: str) -> int:
         state = graph.invoke(
             {"messages": [HumanMessage(question)], "mode": "ask"}, _config(thread)
         )
-    print(state["messages"][-1].text.strip())
+    _emit(state["messages"][-1].text.strip())
     return 0
 
 
@@ -194,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
         "--thread", required=True, help="thread of a previous review"
     )
     ask_parser.add_argument("question", help="follow-up question about that review")
+    _streams_can_show_surrogates()
     args = parser.parse_args(argv)
 
     try:
@@ -201,18 +227,18 @@ def main(argv: list[str] | None = None) -> int:
             return review(args.path, args.thread)
         return ask(args.thread, args.question)
     except (tools.RepoError, agent.ConfigError, ThreadError) as error:
-        print(f"futureyou: {error}", file=sys.stderr)
+        _emit(f"futureyou: {error}", stream=sys.stderr)
     except GraphRecursionError:
-        print(
+        _emit(
             f"futureyou: the review stopped after {agent.RECURSION_LIMIT} steps without a report",
-            file=sys.stderr,
+            stream=sys.stderr,
         )
     except UnicodeDecodeError as error:
-        print(f"futureyou: could not decode Git output: {error}", file=sys.stderr)
+        _emit(f"futureyou: could not decode Git output: {error}", stream=sys.stderr)
     except Exception as error:  # Provider, authentication and network errors.
-        print(
+        _emit(
             f"futureyou: model call failed: {type(error).__name__}: {error}",
-            file=sys.stderr,
+            stream=sys.stderr,
         )
     return 1
 
